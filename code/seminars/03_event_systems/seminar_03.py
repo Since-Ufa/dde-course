@@ -362,7 +362,35 @@ def analyze_partitions(records: list[dict[str, Any]]) -> dict[str, Any]:
     # Подсказки:
     # - соберите station -> partition и partition -> list[offset];
     # - для каждой партиции: count, min, max, ordered = offsets == range(min, max+1).
-    raise NotImplementedError("Задание 3.1: реализуйте analyze_partitions")
+    station_partition: dict[str, int] = {}
+    partition_offsets: dict[int, list[int]] = {}
+
+    for record in records:
+        station_id = record["station_id"]
+        partition = record["partition"]
+        offset = record["offset"]
+
+        station_partition[station_id] = partition
+        partition_offsets.setdefault(partition, []).append(offset)
+
+    used_partitions = sorted(partition_offsets)
+    per_partition: dict[int, dict[str, int | bool]] = {}
+    for partition in used_partitions:
+        offsets = partition_offsets[partition]
+        min_offset = min(offsets)
+        max_offset = max(offsets)
+        per_partition[partition] = {
+            "count": len(offsets),
+            "min_offset": min_offset,
+            "max_offset": max_offset,
+            "ordered": offsets == list(range(min_offset, max_offset + 1)),
+        }
+
+    return {
+        "station_partition": station_partition,
+        "used_partitions": used_partitions,
+        "per_partition": per_partition,
+    }
 
 
 # %% [markdown]
@@ -388,7 +416,38 @@ def run_lag_recovery(
     #    когда total_lag == 0; сохранить lag_after.
     # 6) в finally обязательно run_compose(root, "start", "ingestion").
     # Верните {"lag_before": ..., "lag_after": ..., "produced": len(readings)}.
-    raise NotImplementedError("Задание 3.2: реализуйте run_lag_recovery")
+    lag_before: dict[str, Any] | None = None
+    lag_after: dict[str, Any] | None = None
+
+    run_compose(root, "stop", "ingestion")
+    try:
+        asyncio.run(produce_readings(READINGS_TOPIC, readings))
+        lag_before = asyncio.run(get_group_lag(READINGS_TOPIC, GROUP_ID))
+
+        run_compose(root, "start", "ingestion")
+        deadline = time.monotonic() + wait_after
+        while True:
+            lag_after = asyncio.run(get_group_lag(READINGS_TOPIC, GROUP_ID))
+            if lag_after["total_lag"] == 0:
+                break
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(1.0, remaining))
+    finally:
+        run_compose(root, "start", "ingestion")
+
+    if lag_before is None:
+        lag_before = {"total_lag": 0, "per_partition": {}}
+    if lag_after is None:
+        lag_after = lag_before
+
+    return {
+        "lag_before": lag_before,
+        "lag_after": lag_after,
+        "produced": len(readings),
+    }
 
 
 # %% [markdown]
@@ -405,7 +464,19 @@ def dedup_messages(messages: list[dict[str, Any]]) -> dict[str, Any]:
     Верните {"kept": [уникальные], "duplicates": [повторные readingId]}.
     """
     # TODO (3.3): реализуйте дедуп по messages[i]["readingId"].
-    raise NotImplementedError("Задание 3.3: реализуйте dedup_messages")
+    kept: list[dict[str, Any]] = []
+    duplicates: list[Any] = []
+    seen: set[Any] = set()
+
+    for message in messages:
+        reading_id = message["readingId"]
+        if reading_id in seen:
+            duplicates.append(reading_id)
+        else:
+            seen.add(reading_id)
+            kept.append(message)
+
+    return {"kept": kept, "duplicates": duplicates}
 
 
 # %% [markdown]
@@ -425,7 +496,28 @@ def tumbling_window(records: list[dict[str, Any]], window_seconds: int = WINDOW_
     """
     # TODO (3.4): сгруппируйте записи и агрегируйте.
     # Подсказка: window_start = int(ts.timestamp() // window_seconds) * window_seconds.
-    raise NotImplementedError("Задание 3.4: реализуйте tumbling_window")
+    groups: dict[tuple[str, int], list[float]] = {}
+
+    for record in records:
+        ts = datetime.fromisoformat(record["measuredAt"].replace("Z", "+00:00"))
+        window_start = int(ts.timestamp() // window_seconds) * window_seconds
+        key = (record["station_id"], window_start)
+        groups.setdefault(key, []).append(float(record["value"]))
+
+    result: list[dict[str, Any]] = []
+    for (station_id, window_start), values in sorted(groups.items(), key=lambda item: (item[0][1], item[0][0])):
+        result.append(
+            {
+                "station_id": station_id,
+                "window_start": window_start,
+                "count": len(values),
+                "avg": sum(values) / len(values),
+                "min": min(values),
+                "max": max(values),
+            }
+        )
+
+    return result
 
 
 # %% [markdown]
@@ -437,10 +529,22 @@ def tumbling_window(records: list[dict[str, Any]], window_seconds: int = WINDOW_
 # %%
 # TASK 3.5 — сравнение
 KAFKA_NATS: dict[str, dict[str, str]] = {
-    "Гарантия доставки": {"Kafka": "", "NATS": ""},
-    "Порядок сообщений": {"Kafka": "", "NATS": ""},
-    "Хранение / retention": {"Kafka": "", "NATS": ""},
-    "Сценарий применения": {"Kafka": "", "NATS": ""},
+    "Гарантия доставки": {
+        "Kafka": "At-least-once или exactly-once с транзакциями и идемпотентностью; подтверждение offset снимает read retry",
+        "NATS": "Core NATS обычно at-most-once; JetStream поддерживает at-least-once и acknowledgement",
+    },
+    "Порядок сообщений": {
+        "Kafka": "Сообщения упорядочены внутри партиции",
+        "NATS": "Сообщения упорядочены внутри subject и потока JetStream",
+    },
+    "Хранение / retention": {
+        "Kafka": "Лог сохраняется по retention и остаётся доступен для replay",
+        "NATS": "Core NATS не хранит сообщения после доставки; JetStream хранит их согласно retention policy",
+    },
+    "Сценарий применения": {
+        "Kafka": "Потоковая обработка, replay событий и интеграционные pipelines",
+        "NATS": "Легковесная messaging-система и микросервисы; JetStream добавляет persistence и replay",
+    },
 }
 
 
@@ -503,7 +607,36 @@ def run_broker_experiment(root: Path) -> dict[str, Any]:
     #    и дождаться, пока лаг группы снова станет 0.
     # Верните {"produce_while_down": down_ok, "kafka_recovered": recovered,
     #          "produce_after_recovery": up_ok}.
-    raise NotImplementedError("Эксперимент: реализуйте run_broker_experiment")
+    down_ok = False
+    recovered = False
+    up_ok = False
+
+    run_compose(root, "stop", "redpanda")
+    try:
+        time.sleep(5)
+        down_ok = asyncio.run(try_produce(READINGS_TOPIC, reading, timeout=8))
+
+        run_compose(root, "start", "redpanda")
+        recovered = asyncio.run(wait_kafka(timeout=60))
+        if recovered:
+            up_ok = asyncio.run(try_produce(READINGS_TOPIC, reading, timeout=30))
+    finally:
+        run_compose(root, "start", "redpanda")
+        recovered = asyncio.run(wait_kafka(timeout=60))
+        if recovered:
+            run_compose(root, "start", "ingestion")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                lag = asyncio.run(get_group_lag(READINGS_TOPIC, GROUP_ID))
+                if lag["total_lag"] == 0:
+                    break
+                time.sleep(1)
+
+    return {
+        "produce_while_down": down_ok,
+        "kafka_recovered": recovered,
+        "produce_after_recovery": up_ok,
+    }
 
 
 # %% [markdown]
@@ -516,11 +649,16 @@ def run_broker_experiment(root: Path) -> dict[str, Any]:
 # TASK — выводы
 # TODO: ответьте своими словами, 1–3 предложения на пункт.
 ANSWERS: dict[str, str] = {
-    "1": "",  # Почему оплатам нельзя at-least-once?
-    "2": "",  # Что такое offset и чем он отличается от acknowledgement?
-    "3": "",  # Когда Kafka избыточен, а когда оправдан?
-    "4": "",  # Где гарантируется порядок: по ключу в партиции или во всей теме?
-    "5": "",  # Вывод по таблице Kafka/NATS — одно предложение.
+    # Почему оплатам нельзя at-least-once?
+    "1": "Для платежей at-least-once недостаточен сам по себе: повтор доставки может списать деньги дважды. Нужны идемпотентность и проверка transaction/payment ID перед списанием.",  
+     # Что такое offset и чем он отличается от acknowledgement?
+    "2": "Offset — позиция записи в логе конкретной партиции Kafka, а acknowledgement — подтверждение стороны об обработке сообщения или commit позиции consumer group.", 
+    # Когда Kafka избыточен, а когда оправдан?
+    "3": "Kafka избыточен для простого запрос-ответного API и редкой короткой очереди без replay, но оправдан при потоке событий, длительном хранении, replay и масштабируемой обработке.",  
+    # Где гарантируется порядок: по ключу в партиции или во всей теме?
+    "4": "Порядок гарантируется только внутри одной партиции для сообщений с одним ключом; во всей теме порядок по всем партициям не гарантируется.",  
+    # Вывод по таблице Kafka/NATS — одно предложение.
+    "5": "Kafka лучше подходит для долговечного event-log и replay, а NATS Core — для легковесной низколатентной доставки, тогда как JetStream добавляет хранение и replay.",  
 }
 
 

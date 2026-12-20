@@ -2,10 +2,10 @@
 
 ## Что внутри
 
-| Файл            | Кому          | Что                                      |
-| --------------- | ------------- | ---------------------------------------- |
-| `seminar_03.py` | студенту      | задания с `# TASK` и `TODO`              |
-| `README.md`     | обоим         | запуск, ожидаемый результат, диагностика |
+| Файл          | Кому         | Что                                                                      |
+| ----------------- | ---------------- | --------------------------------------------------------------------------- |
+| `seminar_03.py` | студенту | задания с `# TASK` и `TODO`                                    |
+| `README.md`     | обоим       | запуск, ожидаемый результат, диагностика |
 
 Оба файла — IPython-скрипты: ячейки разделены `# %%`, markdown-ячейки —
 `# %% [markdown]`. Открываются в JupyterLab, VS Code, PyCharm и запускаются
@@ -37,7 +37,6 @@ cd "code/seminars/03_event_systems"
 # студенческая версия (ожидаемо часть проверок FAIL до выполнения заданий)
 uv run --project "$SPUTNIK_REPO" --with aiokafka --with httpx --with pandas \
   python seminar_03.py
-
 ```
 
 `aiokafka` уже в зависимостях `sputnik-db` (workspace), `--with aiokafka` —
@@ -60,20 +59,19 @@ uv run jupyter lab
     `RuntimeError: asyncio.run() cannot be called from a running event loop`).
     При проблеме перезапустите ядро и выполняйте только Kafka-ячейки подряд.
 
-
 ## Переменные окружения
 
-| Переменная       | По умолчанию                        | Зачем                          |
-| ---------------- | ----------------------------------- | ------------------------------ |
-| `SPUTNIK_REPO`   | поиск вверх по дереву               | путь к Sputnik-Mart            |
-| `GATEWAY_URL`    | `http://localhost:8000`             | проверка gateway               |
-| `KAFKA_BOOTSTRAP`| `localhost:9092`                    | брокер Redpanda                |
-| `PARTITIONS`     | `3`                                 | партиций учебного топика       |
-| `SEED`           | `42`                                | детерминизм                    |
-| `N_PERIODS`      | `30`                                | точек на станцию (3.1/3.4)     |
-| `INTERVAL_SEC`   | `10`                                | шаг между чтениями, сек        |
-| `WINDOW_SECONDS` | `60`                                | размер окна (3.4)              |
-| `RUN_EXPERIMENT` | выключен                            | включает остановку `redpanda`  |
+| Переменная | По умолчанию                 | Зачем                                       |
+| -------------------- | --------------------------------------- | ------------------------------------------------ |
+| `SPUTNIK_REPO`     | поиск вверх по дереву | путь к Sputnik-Mart                         |
+| `GATEWAY_URL`      | `http://localhost:8000`               | проверка gateway                         |
+| `KAFKA_BOOTSTRAP`  | `localhost:9092`                      | брокер Redpanda                            |
+| `PARTITIONS`       | `3`                                   | партиций учебного топика   |
+| `SEED`             | `42`                                  | детерминизм                           |
+| `N_PERIODS`        | `30`                                  | точек на станцию (3.1/3.4)         |
+| `INTERVAL_SEC`     | `10`                                  | шаг между чтениями, сек       |
+| `WINDOW_SECONDS`   | `60`                                  | размер окна (3.4)                      |
+| `RUN_EXPERIMENT`   | выключен                        | включает остановку `redpanda` |
 
 ## Ожидаемый результат
 
@@ -94,19 +92,18 @@ uv run jupyter lab
     Redpanda по умолчанию 1 партиция). Поэтому задание 3.1 работает с учебным
     топиком, а не с `sensors.readings.v1`.
 
-
 ## Диагностика
 
-| Симптом                                        | Что делать                                                                                          |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `kafka` = `false`                              | `docker compose --profile adv up -d`, проверить порт 9092, `docker compose ps`                     |
-| `Не найден Sputnik-Mart`                       | `export SPUTNIK_REPO=/путь/к/Sputnik-Mart`                                                          |
-| `NoBrokersAvailable` / таймаут при записи       | Redpanda ещё не `healthy` — подождать, `docker compose logs redpanda`                              |
-| Задание 3.2: `docker compose` не найден         | установить Docker Compose v2                                                                        |
-| Задание 3.2: лаг не растёт                      | `ingestion` не остановлен (проверить `docker compose ps ingestion`) или группа не `ingestion-bronze` |
-| `asyncio.run() cannot be called...` (Jupyter)  | перезапустить ядро, выполнять Kafka-ячейки подряд                                                  |
-| Эксперимент «завис»                             | `docker compose start redpanda`, дождаться `healthy`, повторить                                    |
-| Порт 9092/8080 занят                            | освободить или использовать compose-override (см. ТЗ §3.3)                                         |
+| Симптом                                              | Что делать                                                                                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kafka` = `false`                                       | `docker compose --profile adv up -d`, проверить порт 9092, `docker compose ps`                                            |
+| `Не найден Sputnik-Mart`                          | `export SPUTNIK_REPO=/путь/к/Sputnik-Mart`                                                                                          |
+| `NoBrokersAvailable` / таймаут при записи | Redpanda ещё не `healthy` — подождать, `docker compose logs redpanda`                                                   |
+| Задание 3.2: `docker compose` не найден    | установить Docker Compose v2                                                                                                     |
+| Задание 3.2: лаг не растёт                | `ingestion` не остановлен (проверить `docker compose ps ingestion`) или группа не `ingestion-bronze` |
+| `asyncio.run() cannot be called...` (Jupyter)             | перезапустить ядро, выполнять Kafka-ячейки подряд                                                    |
+| Эксперимент «завис»                       | `docker compose start redpanda`, дождаться `healthy`, повторить                                                      |
+| Порт 9092/8080 занят                               | освободить или использовать compose-override (см. ТЗ §3.3)                                                   |
 
 ## Сдача
 

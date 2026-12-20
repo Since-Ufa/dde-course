@@ -2,10 +2,10 @@
 
 ## Что внутри
 
-| Файл            | Кому          | Что                                      |
-| --------------- | ------------- | ---------------------------------------- |
-| `seminar_04.py` | студенту      | задания с `# TASK` и `TODO`              |
-| `README.md`     | обоим         | запуск, ожидаемый результат, диагностика |
+| Файл          | Кому         | Что                                                                      |
+| ----------------- | ---------------- | --------------------------------------------------------------------------- |
+| `seminar_04.py` | студенту | задания с `# TASK` и `TODO`                                    |
+| `README.md`     | обоим       | запуск, ожидаемый результат, диагностика |
 
 Оба файла — IPython-скрипты: ячейки разделены `# %%`, markdown-ячейки —
 `# %% [markdown]`. Открываются в JupyterLab, VS Code, PyCharm и запускаются
@@ -38,7 +38,6 @@ cd "code/seminars/04_validation"
 
 # студенческая версия (ожидаемо часть проверок FAIL до выполнения заданий)
 uv run --project "$SPUTNIK_REPO" --with httpx python seminar_04.py
-
 ```
 
 `pandera`, `great_expectations` и `boto3` приходят из зависимостей репозитория
@@ -49,7 +48,6 @@ uv run --project "$SPUTNIK_REPO" --with httpx python seminar_04.py
     В отличие от семинаров 1–3, этот скрипт импортирует `validation.validator`,
     `validation.quality_report` и `sim.*` напрямую. Без `--project "$SPUTNIK_REPO"`
     (или вне venv репозитория) эти импорты не разрешатся.
-
 
 ### Вариант 2 — JupyterLab
 
@@ -65,22 +63,21 @@ uv run jupyter lab
     Ячейка с `run_ge_checks` выводит прогресс-бары GE («Calculating Metrics»).
     Это нормально; первый прогон GE может занять 10–30 секунд.
 
-
 ## Переменные окружения
 
-| Переменная        | По умолчанию            | Зачем                          |
-| ----------------- | ----------------------- | ------------------------------ |
-| `SPUTNIK_REPO`    | поиск вверх по дереву   | путь к Sputnik-Mart            |
-| `GATEWAY_URL`     | `http://localhost:8000` | Quality API (через gateway)    |
-| `MINIO_ENDPOINT`  | `http://localhost:9000` | запись `report.json`           |
-| `MINIO_ACCESS_KEY`| `sputnik`               | S3-ключ MinIO                  |
-| `MINIO_SECRET_KEY`| `sputnik123`            | S3-секрет MinIO                |
-| `MINIO_BUCKET`    | `lake`                  | бакет озера                    |
-| `SEED`            | `42`                    | детерминизм                    |
-| `PERIODS`         | `24`                    | точек на станцию               |
-| `SPIKE_INDEX`     | `30`                    | индекс внедрённого выброса     |
-| `SPIKE_FACTOR`    | `10.0`                  | множитель выброса              |
-| `Z_THRESHOLD`     | `3.0`                   | порог z-score                  |
+| Переменная | По умолчанию                 | Зачем                                         |
+| -------------------- | --------------------------------------- | -------------------------------------------------- |
+| `SPUTNIK_REPO`     | поиск вверх по дереву | путь к Sputnik-Mart                           |
+| `GATEWAY_URL`      | `http://localhost:8000`               | Quality API (через gateway)                   |
+| `MINIO_ENDPOINT`   | `http://localhost:9000`               | запись `report.json`                       |
+| `MINIO_ACCESS_KEY` | `sputnik`                             | S3-ключ MinIO                                  |
+| `MINIO_SECRET_KEY` | `sputnik123`                          | S3-секрет MinIO                              |
+| `MINIO_BUCKET`     | `lake`                                | бакет озера                              |
+| `SEED`             | `42`                                  | детерминизм                             |
+| `PERIODS`          | `24`                                  | точек на станцию                     |
+| `SPIKE_INDEX`      | `30`                                  | индекс внедрённого выброса |
+| `SPIKE_FACTOR`     | `10.0`                                | множитель выброса                  |
+| `Z_THRESHOLD`      | `3.0`                                 | порог z-score                                 |
 
 ## Ожидаемый результат
 
@@ -101,18 +98,17 @@ uv run jupyter lab
     `stationId` добавляются явно — иначе при некоторых seed `broken` не
     срабатывает и причина `SCHEMA_MISMATCH` может не появиться.
 
-
 ## Диагностика
 
-| Симптом                                        | Что делать                                                                                          |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `ModuleNotFoundError: validation.validator`    | запускать через `uv run --project "$SPUTNIK_REPO"`                                                  |
-| `pandera`/`great_expectations` не импортируются| `uv sync --all-packages --dev` в репозитории                                                       |
-| Задание 4.5: `Connection refused` на 8000      | поднять `docker compose --profile adv up -d`, проверить gateway                                     |
-| Задание 4.5: `qualityScore` не совпал          | `docker compose ps quality`, `docker compose logs quality`; отчёт пишется в `reports/quality/{dt}/` |
-| Задание 4.5: boto3 не установлен               | `--with boto3` (обычно уже есть через `sputnik-db`)                                                 |
-| GE пишет прогресс/долго                        | это нормально; дождаться первого прогона                                                            |
-| `clean_readings` вернул пустой silver          | проверьте формат записей: `stationId`/`value`/`measuredAt` обязательны                              |
+| Симптом                                                     | Что делать                                                                                                    |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `ModuleNotFoundError: validation.validator`                      | запускать через `uv run --project "$SPUTNIK_REPO"`                                                     |
+| `pandera`/`great_expectations` не импортируются | `uv sync --all-packages --dev` в репозитории                                                             |
+| Задание 4.5: `Connection refused` на 8000               | поднять `docker compose --profile adv up -d`, проверить gateway                                      |
+| Задание 4.5: `qualityScore` не совпал             | `docker compose ps quality`, `docker compose logs quality`; отчёт пишется в `reports/quality/{dt}/` |
+| Задание 4.5: boto3 не установлен                | `--with boto3` (обычно уже есть через `sputnik-db`)                                              |
+| GE пишет прогресс/долго                          | это нормально; дождаться первого прогона                                            |
+| `clean_readings` вернул пустой silver                | проверьте формат записей: `stationId`/`value`/`measuredAt` обязательны          |
 
 ## Сдача
 

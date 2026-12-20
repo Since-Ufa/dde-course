@@ -166,7 +166,21 @@ def build_reading_schema() -> Any:
     # - reading_id: pa.Column(str, nullable=False);
     # - metric: pa.Column(str, checks=pa.Check.isin([...]), nullable=False);
     # - value: pa.Column(float, checks=pa.Check.in_range(-90.0, 60.0), nullable=False).
-    raise NotImplementedError("Задание 4.1: реализуйте build_reading_schema")
+    return pa.DataFrameSchema(
+        {
+            "reading_id": pa.Column(str, nullable=False),
+            "metric": pa.Column(
+                str,
+                checks=pa.Check.isin(["TEMPERATURE"]),
+                nullable=False,
+            ),
+            "value": pa.Column(
+                float,
+                checks=pa.Check.in_range(-90.0, 60.0),
+                nullable=False,
+            ),
+        }
+    )
 
 
 def validate_with_schema(schema: Any, frame: pd.DataFrame) -> bool:
@@ -218,7 +232,39 @@ def run_ge_checks(frame: pd.DataFrame) -> dict[str, Any]:
     # 10) result = batch.validate(suite).
     # Верните {"success": result.success, "results": [...]} (оберните в try/except,
     #       чтобы при отсутствии GE вернуть {"available": False}).
-    raise NotImplementedError("Задание 4.2: реализуйте run_ge_checks")
+    try:
+        import great_expectations as gx
+
+        context = gx.get_context(mode="ephemeral")
+        data_source = context.data_sources.add_pandas("demo")
+        asset = data_source.add_dataframe_asset(name="readings")
+        batch_definition = asset.add_batch_definition_whole_dataframe("batch")
+        batch = batch_definition.get_batch(batch_parameters={"dataframe": frame})
+        suite = context.suites.add(gx.ExpectationSuite(name="demo_suite"))
+        suite.add_expectation(
+            gx.expectations.ExpectColumnValuesToNotBeNull(column="value")
+        )
+        suite.add_expectation(
+            gx.expectations.ExpectColumnValuesToBeBetween(
+                column="value",
+                min_value=-90,
+                max_value=60,
+            )
+        )
+        result = batch.validate(suite)
+
+        serialized_results = []
+        for validation_result in result.results:
+            if hasattr(validation_result, "to_json_dict"):
+                serialized_results.append(validation_result.to_json_dict())
+            elif hasattr(validation_result, "to_dict"):
+                serialized_results.append(validation_result.to_dict())
+            else:
+                serialized_results.append(validation_result)
+
+        return {"success": result.success, "results": serialized_results}
+    except (ImportError, ModuleNotFoundError) as error:
+        return {"available": False, "error": str(error)}
 
 
 # %% [markdown]
@@ -231,7 +277,7 @@ def run_ge_checks(frame: pd.DataFrame) -> dict[str, Any]:
 def parse_dlq(dlq_records: list[dict[str, Any]]) -> dict[str, int]:
     """Сгруппировать записи DLQ по `reason`: {причина: количество}."""
     # TODO (4.3): верните dict(Counter(r["reason"] for r in dlq_records)).
-    raise NotImplementedError("Задание 4.3: реализуйте parse_dlq")
+    return dict(Counter(record["reason"] for record in dlq_records))
 
 
 # %% [markdown]
@@ -268,7 +314,19 @@ def detect_anomalies(values: list[float], threshold: float = Z_THRESHOLD) -> lis
     """Вернуть индексы, где |z-score| > threshold."""
     # TODO (4.4): среднее и ст. отклонение через statistics.mean/stdev;
     # z = (x - mean) / std; вернуть [i for i, x in enumerate(values) if abs(z_i) > threshold].
-    raise NotImplementedError("Задание 4.4: реализуйте detect_anomalies")
+    if len(values) < 2:
+        return []
+
+    mean = statistics.mean(values)
+    std = statistics.stdev(values)
+    if std == 0:
+        return []
+
+    return [
+        index
+        for index, value in enumerate(values)
+        if abs((value - mean) / std) > threshold
+    ]
 
 
 # %% [markdown]
@@ -319,7 +377,15 @@ def reconcile_quality(metrics: Any, dataset_id: str, dt: date) -> dict[str, Any]
     # 3) api_score = get_quality_api_score(dataset_id);
     # 4) верните {"report_score": report["quality_score"], "api_score": api_score,
     #             "delta": abs(api_score - report["quality_score"])}.
-    raise NotImplementedError("Задание 4.5: реализуйте reconcile_quality")
+    report = report_for_dataset(metrics, dataset_id, dt)
+    write_report_to_minio({dataset_id: report}, dt)
+    api_score = get_quality_api_score(dataset_id)
+    report_score = report["quality_score"]
+    return {
+        "report_score": report_score,
+        "api_score": api_score,
+        "delta": abs(api_score - report_score),
+    }
 
 
 # %% [markdown]
@@ -345,7 +411,20 @@ def rename_field_experiment(records: list[dict[str, Any]]) -> dict[str, Any]:
     # 3) верните {"clean_rows": len(clean_batch.frame),
     #             "renamed_rows": len(renamed_batch.frame),
     #             "reasons": sorted({q.reason.value for q in renamed_batch.quarantine})}.
-    raise NotImplementedError("Эксперимент: реализуйте rename_field_experiment")
+    renamed = []
+    for record in records:
+        copied_record = dict(record)
+        if "stationId" in copied_record:
+            copied_record["station_v2"] = copied_record.pop("stationId")
+        renamed.append(copied_record)
+
+    clean_batch = clean_readings(records)
+    renamed_batch = clean_readings(renamed)
+    return {
+        "clean_rows": len(clean_batch.frame),
+        "renamed_rows": len(renamed_batch.frame),
+        "reasons": sorted({item.reason.value for item in renamed_batch.quarantine}),
+    }
 
 
 # %% [markdown]
@@ -358,11 +437,16 @@ def rename_field_experiment(records: list[dict[str, Any]]) -> dict[str, Any]:
 # TASK — выводы
 # TODO: ответьте своими словами, 1–3 предложения на пункт.
 ANSWERS: dict[str, str] = {
-    "1": "",  # Для каких дефектов DLQ, а для каких — починка на лету?
-    "2": "",  # Останавливать пайплайн целиком или пропускать битый батч?
-    "3": "",  # Почему z-score на сезонных данных даёт ложные срабатывания?
-    "4": "",  # Почему qualityScore API обязан совпадать с report.json?
-    "5": "",  # Когда нужен Great Expectations, а хватает ли Pandera?
+    # Для каких дефектов DLQ, а для каких — починка на лету?
+    "1": "В DLQ отправляют записи, которые нельзя безопасно обработать: с отсутствующими обязательными полями, некорректной схемой или невозможными значениями. Опечатки и пропуски можно исправлять на лету только при однозначном и проверяемом правиле.",
+    # Останавливать пайплайн целиком или пропускать битый батч?
+    "2": "Обычно лучше изолировать и пропустить битые записи или батч, сохранив их в DLQ для разбора, а корректные данные продолжать обрабатывать. Останавливать весь пайплайн стоит при системной ошибке, нарушении целостности или риске распространить неверные данные.",
+    # Почему z-score на сезонных данных даёт ложные срабатывания?
+    "3": "Z-score сравнивает значения с общим средним и стандартным отклонением, не учитывая сезонность и смену режима. Обычный сезонный пик может оказаться далеко от общего среднего и ошибочно классифицироваться как выброс.",
+    # Почему qualityScore API обязан совпадать с report.json?
+    "4": "Оба значения должны отражать один набор данных, период и правила расчёта, чтобы API и сохранённый отчёт не противоречили друг другу. Расхождение может указывать на устаревшие данные, разные версии расчёта или ошибку публикации.",
+    # Когда нужен Great Expectations, а хватает ли Pandera?
+    "5": "Pandera подходит для строгой проверки структуры, типов и простых ограничений DataFrame в коде. Great Expectations полезен для описания и документирования проверок качества, отчётов и удобного запуска проверок в пайплайнах; выбирать его стоит, когда нужны эти дополнительные возможности.",
 }
 
 

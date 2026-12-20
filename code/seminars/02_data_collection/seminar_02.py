@@ -147,7 +147,15 @@ def collect_all_datasets(client: httpx.Client, page_size: int = 2) -> list[dict[
     # - если не payload["pagination"]["hasMore"] — выход;
     # - page += 1.
     # Верните rows.
-    raise NotImplementedError("Задание 2.1: реализуйте collect_all_datasets")
+    rows: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        payload = catalog_page(client, page, page_size)
+        rows.extend(payload["data"])
+        if not payload["pagination"]["hasMore"]:
+            break
+        page += 1
+    return rows
 
 
 def print_table(frame: pd.DataFrame) -> None:
@@ -224,8 +232,8 @@ class CompetitorSpider(scrapy.Spider if scrapy else object):
     name = "competitor"
 
     CARDS_SELECTOR = "div.product-card"       # дано: контейнер карточки
-    NAME_SELECTOR = ""                         # TODO (2.2): название датасета
-    PRICE_SELECTOR = ""                        # TODO (2.2): цена
+    NAME_SELECTOR = "h3.name::text"            # TODO (2.2): название датасета
+    PRICE_SELECTOR = "span.price::text"        # TODO (2.2): цена
     CATEGORY_SELECTOR = "span.category::text"  # дано: категория
 
     def __init__(self, start_url: str | None = None, *args: Any, **kwargs: Any) -> None:
@@ -294,7 +302,13 @@ def count_rows_chunked(path: Path, chunksize: int = 20_000) -> dict[str, Any]:
     # TODO (2.3): читайте pd.read_csv(path, chunksize=chunksize), суммируйте
     # len(chunk); память замеряйте через tracemalloc.start()/get_traced_memory().
     # Верните {"rows": total, "peak_mb": peak / (1024*1024)}.
-    raise NotImplementedError("Задание 2.3: реализуйте count_rows_chunked")
+    tracemalloc.start()
+    total = 0
+    for chunk in pd.read_csv(path, chunksize=chunksize):
+        total += len(chunk)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    return {"rows": total, "peak_mb": peak / (1024 * 1024)}
 
 
 # %% [markdown]
@@ -351,7 +365,8 @@ def publish_readings(readings: list[dict[str, Any]]) -> dict[str, Any]:
     # TODO (2.4): httpx.post(f"{SENSOR_GATEWAY_URL}/api/v1/readings", json=readings).
     # Шлюз принимает объект или массив и возвращает {"accepted": N, "dead": M}.
     # Верните response.json().
-    raise NotImplementedError("Задание 2.4: реализуйте publish_readings")
+    response = httpx.post(f"{SENSOR_GATEWAY_URL}/api/v1/readings", json=readings)
+    return response.json()
 
 
 # %% [markdown]
@@ -440,7 +455,11 @@ def verify_dedup(client: Any, batch: list[dict[str, Any]], wait_seconds: float =
     # 3) time.sleep(wait_seconds) — дать ingestion обработать;
     # 4) after = bronze_counts(client).
     # Верните {"before": before, "after": after, "resend": <ответ повторной отправки>}.
-    raise NotImplementedError("Задание 2.5: реализуйте verify_dedup")
+    before = bronze_counts(client)
+    resend = publish_readings(batch)
+    time.sleep(wait_seconds)
+    after = bronze_counts(client)
+    return {"before": before, "after": after, "resend": resend}
 
 
 # %% [markdown]
@@ -463,7 +482,16 @@ def classify_reason(record: dict[str, Any]) -> str:
     # - value is None                    -> NULL_VALUE
     # - значение вне границ метрики      -> OUT_OF_RANGE
     # - не тот тип / отсутствует поле    -> SCHEMA_MISMATCH
-    raise NotImplementedError("Эксперимент: реализуйте classify_reason")
+    if "value" not in record:
+        return "SCHEMA_MISMATCH"
+    value = record["value"]
+    if value is None:
+        return "NULL_VALUE"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "SCHEMA_MISMATCH"
+    if value < -90 or value > 60:
+        return "OUT_OF_RANGE"
+    return "SCHEMA_MISMATCH"
 
 
 def dirty_readings() -> list[dict[str, Any]]:
@@ -491,10 +519,14 @@ def dirty_readings() -> list[dict[str, Any]]:
 # TASK — выводы
 # TODO: ответьте своими словами, 1–3 предложения на пункт.
 ANSWERS: dict[str, str] = {
-    "1": "",  # Как не сломать API партнёра при сборе его данных?
-    "2": "",  # Что делать с дублями, если они всё же пришли?
-    "3": "",  # Почему чтение чанками не всегда быстрее, чем целиком?
-    "4": "",  # Где должна стоять проверка валидности: источник, шлюз или озеро?
+    # Как не сломать API партнёра при сборе его данных?
+    "1": "Соблюдать документацию и лимиты API: ограничивать частоту запросов, использовать пагинацию и повторять запросы с задержкой при временных ошибках. По возможности применять условные запросы и не запрашивать повторно неизменившиеся данные.",
+    # Что делать с дублями, если они всё же пришли?
+    "2": "Удалять дубли по устойчивому идентификатору записи (например, readingId), чтобы повторная доставка не создавала новые строки. Повторные события можно учитывать отдельно, например отправлять в DLQ или логировать.",
+    # Почему чтение чанками не всегда быстрее, чем целиком?
+    "3": "Чтение чанками экономит память, но требует дополнительной обработки каждого чанка и может выполнять больше операций ввода-вывода. Если файл небольшой и помещается в память, чтение целиком может быть быстрее.",
+    # Где должна стоять проверка валидности: источник, шлюз или озеро?
+    "4": "Проверять данные стоит на всех этапах: источник может отсеять ошибки рядом с их появлением, а шлюз — обеспечить единые правила для всех производителей. В озере проверки помогают выявлять оставшиеся проблемы и не допускать их в аналитические витрины.",
 }
 
 

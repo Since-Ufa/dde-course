@@ -210,7 +210,60 @@ def build_dataset_features(mart: pd.DataFrame, window: int = 7) -> pd.DataFrame:
     #   (только прошлое и текущий день);
     # - conversion_7d и avg_amount_7d равны 0, когда сумма заказов = 0;
     # - max_event_dt — самый поздний день окна, feature_time — конец текущего дня.
-    raise NotImplementedError("Задание 5.1: реализуйте build_dataset_features")
+    if window <= 0:
+        raise ValueError("window должен быть положительным")
+
+    frame = mart.copy()
+    frame["_dt_timestamp"] = pd.to_datetime(frame["dt"], utc=True).dt.normalize()
+    frame["dt"] = frame["_dt_timestamp"].dt.date
+    frame = frame.sort_values(["dataset_id", "dt"], kind="stable").reset_index(drop=True)
+
+    output_columns = [
+        "dt",
+        "dataset_id",
+        "orders_7d",
+        "downloads_7d",
+        "conversion_7d",
+        "avg_amount_7d",
+        "max_event_dt",
+        "feature_time",
+    ]
+    if frame.empty:
+        return pd.DataFrame(columns=output_columns)
+
+    required_columns = ["dataset_id", "dt", "orders", "downloads", "gross_amount"]
+    missing_columns = [column for column in required_columns if column not in frame.columns]
+    if missing_columns:
+        raise KeyError(f"В витрине отсутствуют колонки: {', '.join(missing_columns)}")
+
+    rows: list[dict[str, Any]] = []
+    for _, group in frame.groupby("dataset_id", sort=False):
+        group = group.reset_index(drop=True)
+        for position in range(len(group)):
+            start = max(0, position - window + 1)
+            window_rows = group.iloc[start:position + 1]
+
+            orders_7d = float(window_rows["orders"].sum())
+            downloads_7d = float(window_rows["downloads"].sum())
+            gross_7d = float(window_rows["gross_amount"].sum())
+            dt = group.iloc[position]["dt"]
+            dt_timestamp = pd.Timestamp(dt, tz="UTC")
+            max_event_dt = window_rows["_dt_timestamp"].max().date()
+
+            rows.append(
+                {
+                    "dt": dt,
+                    "dataset_id": group.iloc[position]["dataset_id"],
+                    "orders_7d": orders_7d,
+                    "downloads_7d": downloads_7d,
+                    "conversion_7d": downloads_7d / orders_7d if orders_7d != 0 else 0.0,
+                    "avg_amount_7d": gross_7d / orders_7d if orders_7d != 0 else 0.0,
+                    "max_event_dt": max_event_dt,
+                    "feature_time": dt_timestamp + pd.Timedelta(days=1) - pd.Timedelta(seconds=1),
+                }
+            )
+
+    return pd.DataFrame(rows, columns=output_columns)
 
 
 # %% [markdown]
@@ -250,7 +303,47 @@ def add_series_features(
     # - lag_1 и lag_7 — это shift(1) и shift(7) по value;
     # - rolling_24 — rolling(window=rolling, min_periods=1).mean();
     # - hour_of_day — час из hour, sin/cos — от 2π·hour_of_day/24.
-    raise NotImplementedError("Задание 5.2: реализуйте add_series_features")
+    if rolling <= 0:
+        raise ValueError("rolling должен быть положительным")
+
+    frame = pd.DataFrame(points, columns=["hour", "value"])
+    if frame.empty:
+        return pd.DataFrame(
+            columns=[
+                "hour",
+                "value",
+                "lag_1",
+                "lag_7",
+                "rolling_24",
+                "hour_of_day",
+                "sin_hour",
+                "cos_hour",
+            ]
+        )
+
+    frame["hour"] = pd.to_datetime(frame["hour"], utc=True)
+    frame["value"] = frame["value"].astype(float)
+    frame = frame.sort_values("hour", kind="stable").reset_index(drop=True)
+
+    frame["lag_1"] = frame["value"].shift(1)
+    frame["lag_7"] = frame["value"].shift(7)
+    frame["rolling_24"] = frame["value"].rolling(window=rolling, min_periods=1).mean()
+    frame["hour_of_day"] = frame["hour"].dt.hour
+    frame["sin_hour"] = np.sin(2 * np.pi * frame["hour_of_day"] / 24)
+    frame["cos_hour"] = np.cos(2 * np.pi * frame["hour_of_day"] / 24)
+
+    return frame[
+        [
+            "hour",
+            "value",
+            "lag_1",
+            "lag_7",
+            "rolling_24",
+            "hour_of_day",
+            "sin_hour",
+            "cos_hour",
+        ]
+    ]
 
 
 # %% [markdown]
@@ -329,7 +422,111 @@ def evaluate_forecasts(
     # - сопоставьте прогноз репозитория с тестом по часу (station/metric/час);
     # - верните n_test, mae_baseline, mae_ar1, mae_repo и 2–3 примера
     #   {hour, actual, baseline, ar1, repo}.
-    raise NotImplementedError("Задание 5.3: реализуйте evaluate_forecasts")
+    if horizon <= 0:
+        raise ValueError("horizon должен быть положительным")
+
+    train, test = split_series(series_frame, train_hours=train_hours)
+    test = test.head(horizon).copy()
+    if test.empty:
+        raise ValueError("тестовый ряд пуст")
+
+    train_values = [float(value) for value in train["value"].tolist()]
+    actual_values = [float(value) for value in test["value"].tolist()]
+    baseline = baseline_forecast(train_values, horizon)
+    ar1 = forecast_ar1(train_values, horizon)
+    repo_forecast = forecast_series(silver_train, horizon_hours=horizon)
+
+    repo_rows: list[tuple[Any, float]] = []
+    if isinstance(repo_forecast, pd.DataFrame):
+        for row in repo_forecast.to_dict(orient="records"):
+            hour = row.get("hour", row.get("measured_at", row.get("timestamp")))
+            value = row.get(
+                "value",
+                row.get(
+                    "forecast_value",
+                    row.get("forecast", row.get("predicted", row.get("prediction"))),
+                ),
+            )
+            if hour is not None and value is not None:
+                repo_rows.append((hour, float(value)))
+    elif isinstance(repo_forecast, dict):
+        for hour, value in repo_forecast.items():
+            if isinstance(value, dict):
+                value = value.get(
+                    "value",
+                    value.get(
+                        "forecast_value",
+                        value.get("forecast", value.get("predicted", value.get("prediction"))),
+                    ),
+                )
+            if value is not None:
+                repo_rows.append((hour, float(value)))
+    else:
+        for item in repo_forecast:
+            if isinstance(item, dict):
+                hour = item.get("hour", item.get("measured_at", item.get("timestamp")))
+                value = item.get(
+                    "value",
+                    item.get(
+                        "forecast_value",
+                        item.get("forecast", item.get("predicted", item.get("prediction"))),
+                    ),
+                )
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                hour, value = item[0], item[1]
+            else:
+                continue
+            if hour is not None and value is not None:
+                repo_rows.append((hour, float(value)))
+
+    def hour_key(value: Any) -> pd.Timestamp:
+        timestamp = pd.Timestamp(value)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.tz_localize("UTC")
+        else:
+            timestamp = timestamp.tz_convert("UTC")
+        return timestamp.tz_localize(None).floor("h")
+
+    repo_by_hour = {hour_key(hour): value for hour, value in repo_rows}
+    repo_values: list[float] = []
+    test_hours: list[pd.Timestamp] = []
+    for hour, actual in zip(test["hour"].tolist(), actual_values):
+        key = hour_key(hour)
+        test_hours.append(key)
+        if key not in repo_by_hour:
+            raise KeyError(f"Прогноз репозитория не найден для часа {key.isoformat()}")
+        repo_values.append(repo_by_hour[key])
+
+    n_test = len(test)
+    mae_baseline = float(np.mean(np.abs(np.asarray(actual_values) - np.asarray(baseline[:n_test]))))
+    mae_ar1 = float(np.mean(np.abs(np.asarray(actual_values) - np.asarray(ar1[:n_test]))))
+    mae_repo = float(np.mean(np.abs(np.asarray(actual_values) - np.asarray(repo_values))))
+
+    examples: list[dict[str, Any]] = []
+    for hour, actual, base, ar1_value, repo_value in zip(
+        test_hours[:3],
+        actual_values[:3],
+        baseline[:n_test][:3],
+        ar1[:n_test][:3],
+        repo_values[:3],
+    ):
+        examples.append(
+            {
+                "hour": hour.isoformat(),
+                "actual": float(actual),
+                "baseline": float(base),
+                "ar1": float(ar1_value),
+                "repo": float(repo_value),
+            }
+        )
+
+    return {
+        "n_test": n_test,
+        "mae_baseline": mae_baseline,
+        "mae_ar1": mae_ar1,
+        "mae_repo": mae_repo,
+        "examples": examples,
+    }
 
 
 # %% [markdown]
@@ -399,7 +596,44 @@ def evaluate_sentiment(reviews: list[dict[str, str]]) -> dict[str, Any]:
     # - собирайте errors как {id, text, expected, predicted, score};
     # - by_label — {метка: {correct, total}} по истинным меткам;
     # - accuracy = correct / total.
-    raise NotImplementedError("Задание 5.4: реализуйте evaluate_sentiment")
+    if not reviews:
+        raise ValueError("список отзывов пуст")
+
+    correct = 0
+    errors: list[dict[str, Any]] = []
+    by_label: dict[str, dict[str, int]] = {}
+
+    for review in reviews:
+        label = review["label"]
+        text = review["text"]
+        score = float(score_text(text))
+        predicted = predict_sentiment(text)
+
+        label_stats = by_label.setdefault(label, {"correct": 0, "total": 0})
+        label_stats["total"] += 1
+
+        if predicted == label:
+            correct += 1
+            label_stats["correct"] += 1
+        else:
+            errors.append(
+                {
+                    "id": review["id"],
+                    "text": text,
+                    "expected": label,
+                    "predicted": predicted,
+                    "score": score,
+                }
+            )
+
+    total = len(reviews)
+    return {
+        "accuracy": correct / total,
+        "correct": correct,
+        "total": total,
+        "errors": errors,
+        "by_label": by_label,
+    }
 
 
 # %% [markdown]
@@ -425,7 +659,59 @@ def write_pgm_images(
     # - значение = градиент по (x, y), внутри круга — 255;
     # - параметры круга и градиента зависят от index, чтобы картинки различались;
     # - верните список путей.
-    raise NotImplementedError("Задание 5.5: реализуйте write_pgm_images")
+    if count <= 0:
+        raise ValueError("count должен быть положительным")
+    if size <= 0:
+        raise ValueError("size должен быть положительным")
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    for stale_path in directory.glob("*.pgm"):
+        stale_path.unlink()
+
+    paths: list[Path] = []
+    max_value = 255
+    dimension = max(size - 1, 1)
+
+    for index in range(count):
+        phase = (index + 1) / (count + 1)
+        cx = size * (0.35 + 0.30 * phase)
+        cy = size * (0.50 + 0.10 * math.sin(2 * math.pi * phase))
+        radius = size * (0.15 + 0.12 * phase)
+        radius_squared = radius * radius
+
+        pixels: list[str] = []
+        for y in range(size):
+            for x in range(size):
+                dx = x - cx
+                dy = y - cy
+                if dx * dx + dy * dy <= radius_squared:
+                    value = max_value
+                else:
+                    gradient = (
+                        (1.0 - phase) * x / dimension
+                        + phase * y / dimension
+                        + 0.10 * math.sin(2 * math.pi * (x + y + index) / size)
+                    )
+                    value = int(round(np.clip(gradient, 0.0, 1.0) * max_value))
+                pixels.append(str(value))
+
+        path = directory / f"image_{index:03d}.pgm"
+        path.write_text(
+            "\n".join(
+                [
+                    "P2",
+                    f"{size} {size}",
+                    str(max_value),
+                    " ".join(pixels),
+                ]
+            )
+            + "\n",
+            encoding="ascii",
+        )
+        paths.append(path)
+
+    return paths
 
 
 def read_pgm(path: Path) -> tuple[int, int, list[list[float]]]:
@@ -487,7 +773,44 @@ def experiment_incremental(mart: pd.DataFrame) -> dict[str, Any]:
     # - window_mart = mart[dt >= последний_день - 6 дней];
     # - сравните признаки последнего дня по dataset_id с допуском 1e-9;
     # - верните day, full_rows, window_rows, equal, mismatches.
-    raise NotImplementedError("Эксперимент: реализуйте experiment_incremental")
+    if mart.empty:
+        raise ValueError("витрина продаж пуста")
+
+    mart_dates = mart.copy()
+    mart_dates["dt"] = pd.to_datetime(mart_dates["dt"], utc=True).dt.normalize().dt.date
+
+    full = build_dataset_features(mart_dates)
+    if full.empty:
+        raise ValueError("признаки витрины пусты")
+
+    day = full["dt"].max()
+    window_start = day - pd.Timedelta(days=6)
+    window_mart = mart_dates[mart_dates["dt"] >= window_start].copy()
+
+    window = build_dataset_features(window_mart)
+    full_last = full[full["dt"] == day].set_index("dataset_id")
+    window_last = window[window["dt"] == day].set_index("dataset_id")
+
+    mismatches = 0
+    dataset_ids = sorted(set(full_last.index).union(set(window_last.index)))
+    for dataset_id in dataset_ids:
+        if dataset_id not in full_last.index or dataset_id not in window_last.index:
+            mismatches += 1
+            continue
+        for feature in FEATURE_COLUMNS:
+            full_value = float(full_last.loc[dataset_id, feature])
+            window_value = float(window_last.loc[dataset_id, feature])
+            if not np.isclose(full_value, window_value, rtol=0.0, atol=1e-9):
+                mismatches += 1
+
+    equal = mismatches == 0
+    return {
+        "day": day.isoformat() if hasattr(day, "isoformat") else str(day),
+        "full_rows": len(full),
+        "window_rows": len(window),
+        "equal": equal,
+        "mismatches": mismatches,
+    }
 
 
 # %% [markdown]
@@ -499,11 +822,16 @@ def experiment_incremental(mart: pd.DataFrame) -> dict[str, Any]:
 # %%
 # TODO: ответьте своими словами, 1–3 предложения на пункт.
 ANSWERS: dict[str, str] = {
-    "1": "",  # Где живут признаки: silver, gold или feature store? Почему?
-    "2": "",  # Почему окно не должно видеть будущие дни?
-    "3": "",  # Зачем считать baseline до ARIMA?
-    "4": "",  # Два ограничения лексиконной тональности.
-    "5": "",  # Что даёт инкрементальный пересчёт и когда он ломается?
+   # Где живут признаки: silver, gold или feature store? Почему?
+    "1": "Признаки витрины обычно живут в gold или feature store: gold хранит проверенные витрины для аналитики и решений, а feature store обеспечивает переиспользование признаков в обучении и inference и версионирует feature time.",  
+    # Почему окно не должно видеть будущие дни?
+    "2": "Окно должно считать только прошлые и текущие события, иначе признаки будут содержать информацию из будущего и обученная модель получит утечку данных. Тогда оценка качества не будет честно воспроизводить реальную работу на момент расчёта.",  
+    # Зачем считать baseline до ARIMA?
+    "3": "Baseline задаёт простую точку отсчёта и показывает, приносит ли сложная модель реальное улучшение. Если ARIMA не лучше persistence или незначительно лучше него, усложнение модели и её параметры оправдывать не стоит.",  
+    # Два ограничения лексиконной тональности.
+    "4": "Лексикон не понимает контекст и отрицание, поэтому фразы вроде «не рекомендую» могут классифицироваться как положительные. Он также плохо различает сарказм, смешанные отзывы и морфологические формы или сильно связанные словосочетания.",  
+    # Что даёт инкрементальный пересчёт и когда он ломается?
+    "5": "Инкрементальный пересчёт уменьшает объём чтения и позволяет обновлять только затронутое окно вместо полной витрины. Он ломается при неполной передаче состояния или границ окна, при опоздавших и изменённых событиях, а также при нарушении порядка обработки partition и late data.",  
 }
 
 

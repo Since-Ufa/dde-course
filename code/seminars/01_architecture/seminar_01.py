@@ -131,21 +131,45 @@ def service_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # Заполните роль и хранилище для каждого сервиса по `docker-compose.yml`,
 # README и паспортам сервисов. Порт берётся из живого `docker compose ps`,
 # а не из головы.
-
 # %%
 # TASK 1.1 — карта сервисов
-# TODO: заполните role и storage. Подсказка — README репозитория,
-# `docker-compose.yml` и папки `services/*`.
 SERVICE_CATALOG: dict[str, dict[str, str]] = {
-    "api-gateway": {"role": "", "storage": ""},
-    "catalog": {"role": "", "storage": ""},
-    "identity": {"role": "", "storage": ""},
-    "order": {"role": "", "storage": ""},
-    "review": {"role": "", "storage": ""},
-    "delivery": {"role": "", "storage": ""},
-    "web-vitrina": {"role": "", "storage": ""},
-    "sensor-gateway": {"role": "", "storage": ""},
-    "quality": {"role": "", "storage": ""},
+    "api-gateway": {
+        "role": "Единая точка входа: маршрутизация, auth и rate-limit",
+        "storage": "— (Redis для rate-limit)",
+    },
+    "catalog": {
+        "role": "Каталог датасетов, провайдеров, схем и рейтинга качества",
+        "storage": "PostgreSQL (владеет); MongoDB (provider_meta)",
+    },
+    "identity": {
+        "role": "Покупатели, аутентификация, токены, API-ключи и PII",
+        "storage": "PostgreSQL",
+    },
+    "order": {
+        "role": "Заказы, подписки и намерения скачивания",
+        "storage": "PostgreSQL",
+    },
+    "review": {
+        "role": "Отзывы о качестве датасетов",
+        "storage": "PostgreSQL",
+    },
+    "delivery": {
+        "role": "Отдача купленных данных и SSE-потоков с проверкой доступа",
+        "storage": "— (читает ClickHouse/MinIO; Redis для идемпотентности)",
+    },
+    "web-vitrina": {
+        "role": "Пользовательский интерфейс: витрина, кабинет и дашборды",
+        "storage": "— (состояние сессии в памяти)",
+    },
+    "sensor-gateway": {
+        "role": "Приём и первичная проверка показаний, публикация в Kafka",
+        "storage": "— (публикует в Redpanda)",
+    },
+    "quality": {
+        "role": "Quality-page, SLA и пересчёт рейтинга качества",
+        "storage": "ClickHouse (mart_quality_daily); читает PostgreSQL и MinIO",
+    },
 }
 
 
@@ -162,7 +186,27 @@ def build_service_map(
     #   для каждого service из catalog возьмите live = by_service.get(...)
     #   port = ", ".join(...) или "—"
     #   верните pd.DataFrame(records)
-    raise NotImplementedError("Задание 1.1: заполните SERVICE_CATALOG и build_service_map")
+    service_catalog = SERVICE_CATALOG if catalog is None else catalog
+    by_service = {row["service"]: row for row in rows}
+    records = []
+
+    for service, details in service_catalog.items():
+        live = by_service.get(service, {})
+        records.append(
+            {
+                "service": service,
+                "port": ", ".join(map(str, live.get("ports") or [])) or "—",
+                "state": live.get("state") or "не запущен",
+                "health": live.get("health") or "—",
+                "role": details.get("role", ""),
+                "storage": details.get("storage", ""),
+            }
+        )
+
+    return pd.DataFrame(
+        records,
+        columns=["service", "port", "state", "health", "role", "storage"],
+    )
 
 
 def print_table(frame: pd.DataFrame) -> None:
@@ -227,7 +271,38 @@ def trace_request(
     # Верните словарь с ключами:
     # gateway_status, gateway_request_id, catalog_status, catalog_request_id,
     # error_status, error_code, error_request_id.
-    raise NotImplementedError("Задание 1.2: реализуйте trace_request")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Request-Id": request_id,
+    }
+    gateway_response = client.get(
+        "/api/v1/datasets",
+        headers=headers,
+        timeout=20,
+    )
+    catalog_response = httpx.get(
+        f"{CATALOG_URL}/api/v1/datasets",
+        headers=headers,
+        timeout=20,
+    )
+
+    with httpx.Client(
+        base_url=str(client.base_url),
+        headers={"X-Request-Id": request_id},
+        timeout=20,
+    ) as anonymous_client:
+        error_response = anonymous_client.get("/api/v1/datasets")
+
+    error_payload = error_response.json()["error"]
+    return {
+        "gateway_status": gateway_response.status_code,
+        "gateway_request_id": gateway_response.headers.get("X-Request-Id", ""),
+        "catalog_status": catalog_response.status_code,
+        "catalog_request_id": catalog_response.headers.get("X-Request-Id", ""),
+        "error_status": error_response.status_code,
+        "error_code": error_payload["code"],
+        "error_request_id": error_payload["requestId"],
+    }
 
 
 
@@ -247,7 +322,52 @@ def diagnose(path: str, status_code: int, payload: dict[str, Any] | None) -> dic
     # - 5xx на /api/v1/datasets — недоступен catalog;
     # - 403 — нет прав на датасет (order/delivery).
     # Верните {"service": ..., "reason": ...}.
-    raise NotImplementedError("Задание 1.3: реализуйте diagnose")
+    error = payload.get("error") if payload is not None else None
+    error = error if isinstance(error, dict) else {}
+    error_code = error.get("code")
+    error_message = error.get("message")
+    error_detail = ""
+    if error_code or error_message:
+        error_detail = " Конверт ошибки"
+        if error_code:
+            error_detail += f" ({error_code})"
+        if error_message:
+            error_detail += f": {error_message}"
+        error_detail += "."
+
+    route = path.split("?", maxsplit=1)[0].rstrip("/") or "/"
+    if status_code == 401:
+        return {
+            "service": "api-gateway",
+            "reason": (
+                "Gateway отклонил запрос: отсутствует или недействителен токен; "
+                f"до сервиса данных запрос не дошёл.{error_detail}"
+            ),
+        }
+    if status_code == 403:
+        return {
+            "service": "order/delivery",
+            "reason": (
+                "Доступ к датасету запрещён: проверьте право покупки или подписку "
+                f"(проверка order/delivery).{error_detail}"
+            ),
+        }
+    if 500 <= status_code <= 599 and route == "/api/v1/datasets":
+        return {
+            "service": "catalog",
+            "reason": (
+                f"Gateway не получил успешный ответ от catalog (HTTP {status_code})."
+                f"{error_detail}"
+            ),
+        }
+
+    return {
+        "service": "не определён",
+        "reason": (
+            f"Для HTTP {status_code} на пути {path} недостаточно данных, "
+            f"чтобы определить сервис.{error_detail}"
+        ),
+    }
 
 
 # %% [markdown]
@@ -284,7 +404,41 @@ def experiment_catalog_down(
     # 3) в finally обязательно run_compose(root, "start", "catalog")
     #    и wait_health(f"{CATALOG_URL}/healthz").
     # Верните словарь с ключами status, payload, request_id, restored.
-    raise NotImplementedError("Задание 1.3: реализуйте experiment_catalog_down")
+    status = 0
+    payload: dict[str, Any] | None = None
+    request_id = ""
+    restored = False
+
+    try:
+        stop = run_compose(root, "stop", "catalog")
+        if stop.returncode != 0:
+            raise RuntimeError(
+                "Не удалось остановить catalog: "
+                f"{stop.stderr.strip() or stop.stdout.strip() or 'ошибка docker compose'}"
+            )
+
+        time.sleep(2)
+        response = client.get(
+            "/api/v1/datasets",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Request-Id": REQUEST_ID,
+            },
+            timeout=20,
+        )
+        status = response.status_code
+        payload = response.json()
+        request_id = response.headers.get("X-Request-Id", "")
+    finally:
+        start = run_compose(root, "start", "catalog")
+        restored = start.returncode == 0 and wait_health(f"{CATALOG_URL}/healthz")
+
+    return {
+        "status": status,
+        "payload": payload,
+        "request_id": request_id,
+        "restored": restored,
+    }
 
 
 # %% [markdown]
@@ -297,10 +451,14 @@ def experiment_catalog_down(
 # TASK — выводы
 # TODO: ответьте своими словами, 1–3 предложения на пункт.
 ANSWERS: dict[str, str] = {
-    "1": "",  # Где граница между Lake и потоком?
-    "2": "",  # Что продолжает работать, если ClickHouse недоступен?
-    "3": "",  # Зачем нужен gateway, если сервисы и так доступны?
-    "4": "",  # Почему 500 теряет requestId, а 401 — нет?
+    # Где граница между Lake и потоком?
+    "1": "Lake в MinIO хранит долговечные объекты — например, слои bronze/silver и отчёты. Поток в Redpanda передаёт события между производителями и потребителями почти в реальном времени. Ingestion переносит данные из потока в Lake.",
+    # Что продолжает работать, если ClickHouse недоступен?
+    "2": "Gateway, витрина и commerce-сервисы могут продолжить работать с PostgreSQL и Redis. При падении ClickHouse деградируют аналитические витрины, метрики качества и функции, читающие данные из него. Если ClickHouse недоступен ещё при запуске, Compose может не запустить зависящие от него сервисы профиля adv.",
+    # Зачем нужен gateway, если сервисы и так доступны?
+    "3": "Gateway даёт клиентам одну точку входа и скрывает адреса внутренних сервисов. Там централизованы маршрутизация, проверка доступа, rate-limit, единый формат ошибок и сквозной requestId.",
+    # Почему 500 теряет requestId, а 401 — нет?
+    "4": "401 формируется внутри RequestIdMiddleware, поэтому middleware добавляет requestId в заголовок и конверт ошибки. При исключении 500 ловит внешний GatewayMiddleware уже после выхода из request-id контекста и отправляет ответ напрямую, обходя middleware, поэтому requestId в нём пустой.",
 }
 
 

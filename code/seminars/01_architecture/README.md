@@ -2,10 +2,10 @@
 
 ## Что внутри
 
-| Файл            | Кому          | Что                                      |
-| --------------- | ------------- | ---------------------------------------- |
-| `seminar_01.py` | студенту      | задания с `# TASK` и `TODO`              |
-| `README.md`     | обоим         | запуск, ожидаемый результат, диагностика |
+| Файл          | Кому         | Что                                                                      |
+| ----------------- | ---------------- | --------------------------------------------------------------------------- |
+| `seminar_01.py` | студенту | задания с `# TASK` и `TODO`                                    |
+| `README.md`     | обоим       | запуск, ожидаемый результат, диагностика |
 
 Оба файла — IPython-скрипты: ячейки разделены `# %%`, markdown-ячейки —
 `# %% [markdown]`. Открываются в JupyterLab, VS Code, PyCharm и запускаются
@@ -36,7 +36,6 @@ cd "code/seminars/01_architecture"
 
 # студенческая версия (ожидаемо часть проверок FAIL до выполнения заданий)
 uv run --project "$SPUTNIK_REPO" python seminar_01.py
-
 ```
 
 Если `uv` не находит зависимости, добавьте их явно:
@@ -57,15 +56,15 @@ uv run jupyter lab
 
 ## Переменные окружения
 
-| Переменная       | По умолчанию            | Зачем                        |
-| ---------------- | ----------------------- | ---------------------------- |
-| `SPUTNIK_REPO`   | поиск вверх по дереву   | путь к Sputnik-Mart          |
-| `GATEWAY_URL`    | `http://localhost:8000` | gateway                      |
-| `CATALOG_URL`    | `http://localhost:8001` | прямой вызов catalog         |
-| `DEMO_EMAIL`     | `buyer@sputnik.demo`    | демо-покупатель              |
-| `DEMO_PASSWORD`  | `demo`                  | пароль                       |
-| `PROFILE`        | `base`                  | профиль compose              |
-| `RUN_EXPERIMENT` | выключен                | включает остановку `catalog` |
+| Переменная | По умолчанию                 | Зачем                                      |
+| -------------------- | --------------------------------------- | ----------------------------------------------- |
+| `SPUTNIK_REPO`     | поиск вверх по дереву | путь к Sputnik-Mart                        |
+| `GATEWAY_URL`      | `http://localhost:8000`               | gateway                                         |
+| `CATALOG_URL`      | `http://localhost:8001`               | прямой вызов catalog                 |
+| `DEMO_EMAIL`       | `buyer@sputnik.demo`                  | демо-покупатель                   |
+| `DEMO_PASSWORD`    | `demo`                                | пароль                                    |
+| `PROFILE`          | `base`                                | профиль compose                          |
+| `RUN_EXPERIMENT`   | выключен                        | включает остановку `catalog` |
 
 ## Если `base` не поднимается (BUILD-1)
 
@@ -73,7 +72,6 @@ uv run jupyter lab
     В актуальной ветке `master` `services/catalog/pyproject.toml` уже объявляет
     workspace-зависимость `sputnik-service-client`, поэтому патч ниже нужен только
     для старых коммитов (например, `6906cf5`).
-
 
 На коммите `6906cf5` профиль `base` падает на `catalog`:
 
@@ -118,18 +116,17 @@ docker compose --profile base up -d
     per-request логирование в репозитории пока не добавлено (см. ТЗ §3.7,
     OBS-4). Поэтому задание проверяет заголовки, а не `docker compose logs`.
 
-
 ## Диагностика
 
-| Симптом                                                 | Что делать                                                                                                                                  |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Не найден Sputnik-Mart`                                | `export SPUTNIK_REPO=/путь/к/Sputnik-Mart`                                                                                                  |
-| `docker compose не найден`                              | установить Docker Compose v2                                                                                                                |
-| `401` при логине                                        | проверить `.env`, пароль `demo`, что `seed` завершился                                                                                      |
-| `catalog` exits с `ModuleNotFoundError: service_client` | в `services/catalog/pyproject.toml` не объявлена зависимость `sputnik-service-client` (BUILD-1); добавить, `uv lock`, пересобрать `catalog` |
-| `Connection refused`                                    | `docker compose --profile base up -d`, проверить порт 8000                                                                                  |
-| `catalog` не поднялся после эксперимента                | `docker compose start catalog`, `docker compose logs catalog`                                                                               |
-| Порт занят                                              | освободить 8000–8006/8050 или остановить старый профиль                                                                                     |
+| Симптом                                                        | Что делать                                                                                                                                                                           |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Не найден Sputnik-Mart`                                    | `export SPUTNIK_REPO=/путь/к/Sputnik-Mart`                                                                                                                                             |
+| `docker compose не найден`                                  | установить Docker Compose v2                                                                                                                                                        |
+| `401` при логине                                           | проверить `.env`, пароль `demo`, что `seed` завершился                                                                                                      |
+| `catalog` exits с `ModuleNotFoundError: service_client`          | в `services/catalog/pyproject.toml` не объявлена зависимость `sputnik-service-client` (BUILD-1); добавить, `uv lock`, пересобрать `catalog` |
+| `Connection refused`                                                | `docker compose --profile base up -d`, проверить порт 8000                                                                                                                     |
+| `catalog` не поднялся после эксперимента | `docker compose start catalog`, `docker compose logs catalog`                                                                                                                             |
+| Порт занят                                                   | освободить 8000–8006/8050 или остановить старый профиль                                                                                                  |
 
 ## Сдача
 
